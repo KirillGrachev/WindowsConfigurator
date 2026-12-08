@@ -82,10 +82,24 @@
         return @($Packages)
     }
 
+    <#
+    NonRemovable packages (for example Microsoft.XboxGameCallableUI) are part of
+    Windows. Remove-AppxPackage cannot remove them per user and returns
+    0x80073D19/0x80073CFA; trying and deprovisioning only produces a misleading
+    message. Skip them before invoking the cmdlet.
+    #>
+    function Test-AppxPackageNonRemovable {
+        param([object]$Package)
+        if ($null -eq $Package) { return $false }
+        $property = $Package.PSObject.Properties['NonRemovable']
+        return ($null -ne $property -and [bool]$property.Value)
+    }
+
     $removedPackages = New-Object System.Collections.Generic.List[string]
     $removedProvisioned = New-Object System.Collections.Generic.List[string]
     $legacyResults = New-Object System.Collections.Generic.List[object]
     $deferredRemovals = New-Object System.Collections.Generic.List[string]
+    $skippedNonRemovable = New-Object System.Collections.Generic.List[string]
     $problems = New-Object System.Collections.Generic.List[string]
 
     <# --- 1. Классические (Win32) приложения --- #>
@@ -118,6 +132,11 @@
                 $installed = @()
                 if ($testMode) { $installed = @(Get-WCTestModeAppxFixture -Filter $pattern) }
                 else { $installed = @(Get-AppxPackage -AllUsers -Name $pattern -PackageTypeFilter Main, Framework, Bundle, Resource -ErrorAction SilentlyContinue) }
+                foreach ($package in @($installed | Where-Object { Test-AppxPackageNonRemovable -Package $_ })) {
+                    $skippedNonRemovable.Add([string]$package.PackageFullName) | Out-Null
+                    Write-Log -Message "[ПРОПУСК] Пакет $($package.PackageFullName) является системным (NonRemovable) - Windows не поддерживает его удаление для пользователей." -Level Info
+                }
+                $installed = @($installed | Where-Object { -not (Test-AppxPackageNonRemovable -Package $_) })
                 foreach ($package in @(Select-AppxRemovalTarget -Packages $installed)) {
                     if ($whatIf) {
                         Write-Log -Message "WHAT IF: Remove-AppxPackage $($package.PackageFullName)" -Level Info
@@ -135,7 +154,7 @@
                     } catch {
                         if (Test-LoggedOffRemovalError -InputError $_) {
                             $deferredRemovals.Add([string]$package.PackageFullName) | Out-Null
-                            Write-Log -Message "Пакет $($package.PackageFullName) не удалён для текущих пользователей (0x80073D19). Provisioned-копия удаляется - новым пользователям пакет не установится." -Level Info
+                            Write-Log -Message "Пакет $($package.PackageFullName) не удалён для текущих пользователей (0x80073D19). Удаление provisioned-копии выполняется отдельно; новым пользователям пакет не установится." -Level Info
                         } else {
                             $problems.Add("appx:$($package.PackageFullName): $($_.Exception.Message)")
                             Write-Log -Message "Не удалось удалить пакет $($package.PackageFullName): $($_.Exception.Message)" -Level Warn
@@ -185,6 +204,11 @@
                     $packages = @()
                     if ($testMode) { $packages = @(Get-WCTestModeAppxFixture -Filter $filter) }
                     else { $packages = @(Get-AppxPackage -AllUsers -Name $filter -PackageTypeFilter Main, Framework, Bundle, Resource -ErrorAction SilentlyContinue) }
+                    foreach ($package in @($packages | Where-Object { Test-AppxPackageNonRemovable -Package $_ })) {
+                        $skippedNonRemovable.Add([string]$package.PackageFullName) | Out-Null
+                        Write-Log -Message "[ПРОПУСК] Пакет $($package.PackageFullName) является системным (NonRemovable) - Windows не поддерживает его удаление для пользователей." -Level Info
+                    }
+                    $packages = @($packages | Where-Object { -not (Test-AppxPackageNonRemovable -Package $_) })
                     foreach ($package in @(Select-AppxRemovalTarget -Packages $packages)) {
                         if ($whatIf) {
                             Write-Log -Message "WHAT IF: Remove-AppxPackage $($package.PackageFullName) (фильтр $filter)" -Level Info
@@ -200,7 +224,7 @@
                         } catch {
                             if (Test-LoggedOffRemovalError -InputError $_) {
                                 $deferredRemovals.Add([string]$package.PackageFullName) | Out-Null
-                                Write-Log -Message "Пакет $($package.PackageFullName) не удалён для текущих пользователей (0x80073D19); deprovisioning выполнен." -Level Info
+                                Write-Log -Message "Пакет $($package.PackageFullName) не удалён для текущих пользователей (0x80073D19); provisioned-копия удаляется отдельно." -Level Info
                             } else {
                                 $problems.Add("appx:$($package.PackageFullName): $($_.Exception.Message)")
                             }
@@ -241,6 +265,7 @@
         RemovedProvisioned = @($removedProvisioned.ToArray())
         LegacyResults     = @($legacyResults.ToArray())
         DeferredRemovals  = @($deferredRemovals.ToArray())
+        SkippedNonRemovable = @($skippedNonRemovable.ToArray())
         Problems          = @($problems.ToArray())
     }
 
@@ -253,7 +278,8 @@
     $status = if ($problems.Count -gt 0 -and $removedPackages.Count -eq 0 -and $removedProvisioned.Count -eq 0 -and $legacyResults.Count -eq 0) { 'Failed' } else { 'Success' }
     $message = "Удалено пакетов: $($removedPackages.Count), provisioned: $($removedProvisioned.Count), классических приложений: $(@($legacyResults | Where-Object { $_.Removed }).Count)."
     if ($problems.Count -gt 0) { $message += " Проблем: $($problems.Count)." }
-    if ($deferredRemovals.Count -gt 0) { $message += " Отложено (0x80073D19): $($deferredRemovals.Count) - deprovisioned, новым пользователям не установятся." }
+    if ($skippedNonRemovable.Count -gt 0) { $message += " Системных (NonRemovable) пропущено: $($skippedNonRemovable.Count)." }
+    if ($deferredRemovals.Count -gt 0) { $message += " Отложено (0x80073D19): $($deferredRemovals.Count) - provisioned-копия удаляется отдельно." }
 
     return New-StepResult -Step $stepName -Status $status -Message $message -Started $started -Data $data
 }

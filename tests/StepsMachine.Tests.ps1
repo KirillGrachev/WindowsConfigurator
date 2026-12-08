@@ -298,6 +298,23 @@ Describe 'Шаг AppRemoval: удаление приложений' {
         $result.Data.RemovedProvisioned.Count | Should -BeGreaterThan 0
     }
 
+    It 'NonRemovable system app пропускается без попытки Remove-AppxPackage' {
+        Mock Get-AppxPackage {
+            return @(
+                [PSCustomObject]@{
+                    Name            = 'Test.BingWeather'
+                    PackageFullName = 'Test.BingWeather_1000.0.0.0_neutral_neutral_8wekyb3d8bbwe'
+                    NonRemovable    = $true
+                    SignatureKind   = 'System'
+                }
+            )
+        } -ParameterFilter { $Name -like '*Test.BingWeather*' }
+        $result = Remove-WindowsAppxPackages -Config $script:Config -Confirm:$false
+        $result.Status | Should -Be 'Success'
+        Should -Invoke Remove-AppxPackage -Times 0
+        $result.Data.SkippedNonRemovable | Should -Contain 'Test.BingWeather_1000.0.0.0_neutral_neutral_8wekyb3d8bbwe'
+    }
+
     It 'для bundle-приложения передаёт в Remove-AppxPackage именно bundle, а не Main (корень 0x80073D19)' {
         Mock Get-AppxPackage {
             return @(
