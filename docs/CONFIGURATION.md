@@ -27,7 +27,7 @@ and the failed rule).
 
 ```json
 "Meta": {
-  "Version": "2.1.41",
+  "Version": "2.1.42",
   "IsTestData": false,
   "Environment": "PROD",
   "CompanyName": "Example Company",
@@ -204,8 +204,14 @@ bundle package (`..._neutral_~_...`), not the per-architecture Main package
 nobody logged off. The step queries packages with
 `-PackageTypeFilter Main, Framework, Bundle, Resource` and prefers the bundle, so
 bundled apps are removed for all users. A residual `0x80073D19` is reported as
-`DeferredRemovals` (Info), not a step problem: the provisioned copy is removed and
-the app will not reach new users.
+`DeferredRemovals` (Info), not a step problem: the provisioned copy is removed
+separately and the app will not reach new users.
+
+Packages marked `NonRemovable` (for example
+`Microsoft.XboxGameCallableUI`) are Windows system components and cannot be
+removed per user. The step skips them with an explicit Info message and does not
+attempt `Remove-AppxPackage`, so no misleading `0x80073D19`/deprovision result is
+logged. They remain on the system by Windows design.
 
 Classic applications:
 

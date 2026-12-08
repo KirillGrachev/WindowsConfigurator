@@ -4,6 +4,16 @@ All notable changes to WindowsConfigurator are documented here. The format is
 based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the
 project follows [Semantic Versioning](https://semver.org/).
 
+## [2.1.42] - 2026-12-08
+
+### Fixed
+
+- Appx removal skips packages marked `NonRemovable` (for example
+  `Microsoft.XboxGameCallableUI`). These system packages cannot be removed per
+  user; previously the script attempted removal, logged `0x80073D19` and printed
+  a misleading "deprovisioning completed" message. They are now reported once as
+  skipped (Windows design) and remain on the system.
+
 ## [2.1.41] - 2026-11-26
 
 ### Fixed
